@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Camera SSD Post-Processing | Aalborg Universitet</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+    <header>
+        <h1>Camera SSD Post-Processing</h1>
+        {{with .User}}
+        <div id="user-info">
+            <span>Welcome, {{.}}</span>
+            <a id="logout-link" href="/logout" class="logout-link">Logout</a>
+        </div>
+        {{end}}
+    </header>
+
+    <main>
+        <div class="container">
+            <div class="section">
+                <h2 class="section-title">Detected SSDs</h2>
+                <div id="disks-container" class="disks-container">
+                    <p class="loading">Loading disk information...</p>
+                </div>
+            </div>
+
+            <div class="section">
+                <h2 class="section-title">Matching Recordings</h2>
+                <div id="matching-files-container" class="matching-files-container">
+                    <p class="no-matches">No matching recordings found yet. Select disks to find matches.</p>
+                </div>
+            </div>
+
+            <div class="section">
+                <h2 class="section-title">Processing Tasks</h2>
+                <div id="tasks-container" class="tasks-container">
+                    <p class="loading">Loading available tasks...</p>
+                </div>
+            </div>
+
+            <div class="section">
+                <h2 class="section-title">Processing Status</h2>
+                <div id="status-container" class="status-container">
+                    <div class="status-message">Ready</div>
+                    <div class="progress-container">
+                        <div id="progress-bar" class="progress-bar" style="width: 0%;">0%</div>
+                    </div>
+                    <div id="error-message" class="error-message"></div>
+                </div>
+            </div>
+
+            <div class="section">
+                <div class="button-container">
+                    <button id="start-button" class="primary-button">Start Processing</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        <p>&copy; 2026 Aalborg Universitet &mdash; Camera Post-Processing Service</p>
+    </footer>
+
+    <script src="/static/js/app.js"></script>
+</body>
+
+</html>

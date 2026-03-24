@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--DbAppVer="20.3.1.0006" DbPrjVer="15"-->
+<FontRenderItemVec DbId="2abe64f8-64e3-49ce-b6f6-d5f5e8d33184">
+ <FieldsBlob/>
+ <InheritedCollection>
+  <Element>
+   <FontRenderItem DbId="9b42c103-0292-41be-955c-782ec4d20666">
+    <FieldsBlob>0000000100000001000000100046006f006e007400530069007a006500000087003fa6480f20000000</FieldsBlob>
+    <Text/>
+    <FontDesc>Open Sans,-1,47,5,50,0,0,0,0,0</FontDesc>
+    <Type>1</Type>
+    <X>0.25</X>
+    <Y>0.9259259104728699</Y>
+    <ForegroundColor>
+     <Element>1</Element>
+     <Element>1</Element>
+     <Element>1</Element>
+    </ForegroundColor>
+    <BackgroundColor>
+     <Element>0</Element>
+     <Element>0</Element>
+     <Element>0</Element>
+    </BackgroundColor>
+    <Opacity>1</Opacity>
+    <HorzAlign>1</HorzAlign>
+    <IsFadeUp>false</IsFadeUp>
+    <FadeUp>0</FadeUp>
+    <IsFadeDown>false</IsFadeDown>
+    <FadeDown>0</FadeDown>
+    <Logo/>
+    <IsRenderTextPrefixed>true</IsRenderTextPrefixed>
+   </FontRenderItem>
+  </Element>
+  <Element>
+   <FontRenderItem DbId="e990a6ac-783f-4233-a004-5de9c96f37a4">
+    <FieldsBlob>0000000100000001000000100046006f006e007400530069007a006500000087003fa6480f20000000</FieldsBlob>
+    <Text/>
+    <FontDesc>Open Sans,-1,47,5,50,0,0,0,0,0</FontDesc>
+    <Type>4</Type>
+    <X>0.75</X>
+    <Y>0.9259259104728699</Y>
+    <ForegroundColor>
+     <Element>1</Element>
+     <Element>1</Element>
+     <Element>1</Element>
+    </ForegroundColor>
+    <BackgroundColor>
+     <Element>0</Element>
+     <Element>0</Element>
+     <Element>0</Element>
+    </BackgroundColor>
+    <Opacity>1</Opacity>
+    <HorzAlign>1</HorzAlign>
+    <IsFadeUp>false</IsFadeUp>
+    <FadeUp>0</FadeUp>
+    <IsFadeDown>false</IsFadeDown>
+    <FadeDown>0</FadeDown>
+    <Logo/>
+    <IsRenderTextPrefixed>true</IsRenderTextPrefixed>
+   </FontRenderItem>
+  </Element>
+  <Element>
+   <FontRenderItem DbId="1c1e1715-7ffc-47d8-b759-f3fb18ae18bb">
+    <FieldsBlob>0000000100000001000000100046006f006e007400530069007a006500000087003fa6480f20000000</FieldsBlob>
+    <Text>Indholdet i denne video er fortroligt og må kun ses af autoriserede personer.</Text>
+    <FontDesc>Open Sans,-1,47,5,50,0,0,0,0,0</FontDesc>
+    <Type>128</Type>
+    <X>0.5</X>
+    <Y>0</Y>
+    <ForegroundColor>
+     <Element>1</Element>
+     <Element>1</Element>
+     <Element>1</Element>
+    </ForegroundColor>
+    <BackgroundColor>
+     <Element>0</Element>
+     <Element>0</Element>
+     <Element>0</Element>
+    </BackgroundColor>
+    <Opacity>1</Opacity>
+    <HorzAlign>1</HorzAlign>
+    <IsFadeUp>false</IsFadeUp>
+    <FadeUp>0</FadeUp>
+    <IsFadeDown>false</IsFadeDown>
+    <FadeDown>0</FadeDown>
+    <Logo/>
+    <IsRenderTextPrefixed>true</IsRenderTextPrefixed>
+   </FontRenderItem>
+  </Element>
+ </InheritedCollection>
+</FontRenderItemVec>

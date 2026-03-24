@@ -1,0 +1,61 @@
+# Go build artifacts
+main
+postProcess
+*.exe
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# Go dependencies
+vendor/
+
+# Configuration files (sensitive data)
+config.yaml
+config.local.yaml
+*.env
+.env.local
+
+# Certificates and keys
+*.pem
+*.crt
+*.key
+*.cert
+*.p12
+*.pfx
+certs/
+certificates/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.sublime-project
+*.sublime-workspace
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Video and media files (test data)
+*.braw
+*.mp4
+*.mov
+*.avi
+
+# Temporary and cache files
+*.tmp
+*.log
+*.out
+*.pid
+sessions/
+cache/
+temp/
+
+# OS temporary files
+.AppleDouble
+.LSOverride

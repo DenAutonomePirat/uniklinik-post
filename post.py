@@ -3,6 +3,7 @@
 # Post-processing script for camera recordings
 # This script imports BRAW files into DaVinci Resolve and creates a multicam sequence
 
+from fileinput import filename
 import sys
 import os
 import time
@@ -238,6 +239,12 @@ def parse_input_file(file_path):
 
 # Main processing function
 def process_recordings():
+
+    # get current working directory
+    cwd = os.getcwd()
+    print(f"Current working directory: {cwd}")
+
+
     # Connect to DaVinci Resolve and get Project Manager
     resolve, projectManager = connect_to_resolve()
 
@@ -264,6 +271,8 @@ def process_recordings():
     # Import media files into the project
     media_pool = project.GetMediaPool()
     
+
+
     print(f"Importing left video file: {args.input_left}")
     left_clip = media_pool.ImportMedia([args.input_left])
     if left_clip is None or len(left_clip) == 0:
@@ -355,7 +364,7 @@ def process_recordings():
         
         # Call replace_videos_in_otio with correct mapping
         replace_videos_in_otio(
-            'resolve/assets/TimelineNew600.otio',
+            os.path.join(cwd, "TimelineNew600.otio"),
             clip_left_path,
             clip_right_path,
             ov_dur,
@@ -368,16 +377,21 @@ def process_recordings():
     importOptions = {
         "timelineName" : "Final Timeline",
         "importSourceClips" : True,
-        "sourceClipsPath" : "watch",  # Use left clip path for source clips (both left and right will be imported)',
+        "sourceClipsPath" : os.path.join(cwd, "watch"),  # Use left clip path for source clips (both left and right will be imported)',
         }
-    finalTimeline = media_pool.ImportTimelineFromFile('resolve/assets/TimelineNew600_modified.otio', importOptions)
-    
+    finalTimeline = media_pool.ImportTimelineFromFile(os.path.join(cwd, "TimelineNew600_modified.otio"), importOptions)
 
 
 
 
-    # Get user directory
-    targetDirectory = args.output_path
+
+    # target directory for rendered file derived from filename of left clip, with _CAMx subtituted with _SPLIT
+    # 0001_2222_01_20260513_TERAPI1_CAM2.braw returns args.output_path/0001/2222/
+
+    targetDirectory = args.output_path + os.path.sep + os.path.basename(args.input_left).split("_")[0] + os.path.sep + os.path.basename(args.input_left).split("_")[1] + os.path.sep
+    print(f"Target directory for rendered file: {targetDirectory}")
+
+    targetFilename = os.path.basename("_".join(args.input_left.split("_")[:-1]))
 
     #Setup render format and codec
     renderFormats = project.GetRenderFormats()
@@ -391,7 +405,7 @@ def process_recordings():
     project.SetCurrentRenderFormatAndCodec(format, codec)
 
     # Setup render export parameters
-    exportClipName = 'Split'
+    exportClipName = targetFilename
     TimecodeIn = finalTimeline.GetStartFrame()
     print ("Timecode In: ", TimecodeIn)
     TimecodeOut = finalTimeline.GetEndFrame()
@@ -420,8 +434,9 @@ def process_recordings():
         }
     project.SetRenderSettings(settings)
 
-    #Import and load timecode burn in preset
-    resolve.ImportBurnInPreset('resolve/assets/burnTC.xml')
+    #Import and load timecode burn-in preset from current working directory. This preset should be created in the Resolve GUI and exported to the current working directory before running the script. The preset should be set up to burn in timecode using the "Timecode In" and "Timecode Out" settings specified above.
+    burn_in_preset_path = os.path.join(cwd, "burnTC.xml")
+    resolve.ImportBurnInPreset(burn_in_preset_path)
     project.LoadBurnInPreset('burnTC')
 
 
@@ -464,7 +479,7 @@ def process_recordings():
     print(project.GetRenderJobStatus(lastJobID))
     if jobStatus.get("JobStatus") == "Completed":
             renderingComplete = True
-            print("Rendering Complete: {}".format(renderingComplete))
+            print("Rendering Complete: " + renderingComplete)
 
     # After Rendering. Exits script if rendering was cancelled.
     if wasCancelled:
@@ -483,22 +498,21 @@ def process_recordings():
     #Check if exported file exists before trying to upload. Exit script if file doesn't exist
 
     exportfileExists = os.path.isfile(exportedFilePath)
-    print(exportfileExists)
+    print(f"Exported file exists: {exportfileExists}")
                 
     if not exportfileExists:
         print("File does not exist")
         sys.exit()
 
-    print("Ready for FTP Upload!")
-
+    print(f"Closing project: {project.GetName()}")
+    projectManager.CloseProject(project)
 
 
     media_pool.DeleteTimelines(...)  # Clean up temporary timeline
     oldprojects = projectManager.GetProjectListInCurrentFolder()
     for oldproject in oldprojects:
-        if oldproject != project_name:
-            print(f"Deleting old project: {oldproject}")
-            projectManager.DeleteProject(oldproject)   
+        print(f"Deleting old project: {oldproject}")
+        projectManager.DeleteProject(oldproject)   
     
 
 # Run the main processing function

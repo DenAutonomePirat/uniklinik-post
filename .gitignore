@@ -39,6 +39,7 @@ certificates/
 
 # OS files
 .DS_Store
+._*
 Thumbs.db
 
 # Video and media files (test data)

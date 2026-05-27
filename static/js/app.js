@@ -24,56 +24,7 @@ let processingStatus = {
     progress: 0,
     error: ''
 };
-
-// keep previous processing state so we can detect transitions
-let prevProcessingInProgress = false;
 let matchingFiles = {};
-
-// Function to update all button states based on current app state
-function updateAllButtonStates() {
-    updateStartButtonState();
-    updateRefreshButtonState();
-    updateFindMatchesButtonState();
-}
-
-// Function to update button state based on current selections
-function updateStartButtonState() {
-    const startButton = document.getElementById('start-button');
-    const selectedTasks = document.querySelectorAll('.task-item.selected');
-    const hasDisks = disks.length > 0;
-    const isProcessing = processingStatus.inProgress;
-
-    // Enable only if disks are present, at least one task is selected, and not currently processing
-    const shouldEnable = hasDisks && selectedTasks.length > 0 && !isProcessing;
-    
-    startButton.disabled = !shouldEnable;
-    startButton.textContent = isProcessing ? 'Processing...' : 'Start Processing';
-    
-    console.log(`Start button state updated: enabled=${shouldEnable}, disks=${hasDisks}, tasks=${selectedTasks.length}, processing=${isProcessing}`);
-}
-
-// Function to update refresh button state
-function updateRefreshButtonState() {
-    const refreshButton = document.getElementById('refresh-disks-button');
-    if (!refreshButton) return;
-    
-    // Refresh button is always enabled unless currently scanning
-    const isScanning = refreshButton.textContent === 'Scanning...';
-    refreshButton.disabled = isScanning;
-}
-
-// Function to update find matches button state
-function updateFindMatchesButtonState() {
-    const findMatchesButton = document.getElementById('find-matches-button');
-    if (!findMatchesButton) return;
-    
-    // Find matches button is enabled if disks are selected and not currently searching
-    const selectedDisks = document.querySelectorAll('.disk-select:checked');
-    const isSearching = findMatchesButton.textContent === 'Searching...';
-    const shouldEnable = selectedDisks.length > 0 && !isSearching;
-    
-    findMatchesButton.disabled = !shouldEnable;
-}
 
 // Initialize the application
 async function initApp() {
@@ -87,7 +38,6 @@ async function initApp() {
         ]);
         
         console.log('Application initialized');
-        updateAllButtonStates();  // Update all button states after initialization
     } catch (error) {
         console.error('Failed to initialize app:', error);
         showError('Failed to connect to the server. Please check your connection and try again.');
@@ -97,7 +47,7 @@ async function initApp() {
 // Update disk status
 async function updateDiskStatus() {
     try {
-        // Show loading indicator on the button
+        // Show loading indicator on the button if it exists
         const refreshButton = document.getElementById('refresh-disks-button');
         if (refreshButton) {
             refreshButton.textContent = 'Scanning...';
@@ -111,28 +61,27 @@ async function updateDiskStatus() {
         
         disks = await response.json();
         renderDisks();
-        updateAllButtonStates();  // Update all button states after loading disks
         
         // Update connection status
         document.getElementById('connection-status').className = 'connected';
         document.getElementById('connection-status').textContent = 'Connected';
         
-        // Reset refresh button state
+        // Reset button state
         if (refreshButton) {
             refreshButton.textContent = 'Scan for Disks';
+            refreshButton.disabled = false;
         }
-        updateRefreshButtonState();
     } catch (error) {
         console.error('Failed to update disk status:', error);
         document.getElementById('connection-status').className = 'disconnected';
         document.getElementById('connection-status').textContent = 'Disconnected';
         
-        // Reset refresh button state with error
+        // Reset button state with error indication
         const refreshButton = document.getElementById('refresh-disks-button');
         if (refreshButton) {
             refreshButton.textContent = 'Scan Failed - Try Again';
+            refreshButton.disabled = false;
         }
-        updateRefreshButtonState();
     }
 }
 
@@ -146,7 +95,6 @@ async function updateTasksList() {
         
         tasks = await response.json();
         renderTasks();
-        updateAllButtonStates();  // Update all button states after loading tasks
     } catch (error) {
         console.error('Failed to update tasks list:', error);
     }
@@ -163,18 +111,8 @@ async function updateProcessingStatus() {
         processingStatus = await response.json();
         renderProcessingStatus();
         
-        // if we just finished (was true, now false) clear tasks
-        if (prevProcessingInProgress && !processingStatus.inProgress) {
-            document.querySelectorAll('.task-checkbox:checked').forEach(cb => {
-                cb.checked = false;
-                cb.closest('.task-item').classList.remove('selected');
-            });
-            console.log('Processing complete – cleared task selections');
-        }
-        prevProcessingInProgress = processingStatus.inProgress;
-        
-        // Update all button states based on processing status
-        updateAllButtonStates();
+        // Disable start button if processing is in progress
+        document.getElementById('start-button').disabled = processingStatus.inProgress;
     } catch (error) {
         console.error('Failed to update processing status:', error);
     }
@@ -247,17 +185,17 @@ function renderDisks() {
             // Toggle selected class
             this.classList.toggle('selected', checkbox.checked);
             
-            // Update matching files and button states when selection changes
+            // Update matching files when selection changes
             setTimeout(updateMatchingFiles, 100);
-            updateAllButtonStates();
         });
         
+        // Add event listener to checkbox
+        const checkbox = card.querySelector('.disk-select');
         checkbox.addEventListener('change', function() {
             card.classList.toggle('selected', this.checked);
             
-            // Update matching files and button states when selection changes
+            // Update matching files when selection changes
             setTimeout(updateMatchingFiles, 100);
-            updateAllButtonStates();
         });
     });
 }
@@ -296,39 +234,16 @@ function renderTasks() {
             const checkbox = this.querySelector('.task-checkbox');
             checkbox.checked = !checkbox.checked;
             
-            // Trigger change event to handle mutual exclusivity
-            checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+            // Toggle selected class
+            this.classList.toggle('selected', checkbox.checked);
         });
         
-        // Add event listener to checkbox for mutual exclusivity
+        // Add event listener to checkbox
         const checkbox = item.querySelector('.task-checkbox');
         checkbox.addEventListener('change', function() {
-            const taskId = item.dataset.id;
-            const taskGroup = tasks.find(t => t.id === taskId)?.group;
-            
-            if (this.checked) {
-                // If checking a task, uncheck all other tasks in the same group
-                if (taskGroup) {
-                    document.querySelectorAll('.task-checkbox').forEach(otherCheckbox => {
-                        const otherItem = otherCheckbox.closest('.task-item');
-                        const otherTaskId = otherItem.dataset.id;
-                        const otherTask = tasks.find(t => t.id === otherTaskId);
-                        if (otherCheckbox !== this && otherTask && otherTask.group === taskGroup) {
-                            otherCheckbox.checked = false;
-                            otherItem.classList.remove('selected');
-                        }
-                    });
-                }
-                // Mark this item as selected
-                item.classList.add('selected');
-            } else {
-                // Allow unchecking
-                item.classList.remove('selected');
-            }
+            item.classList.toggle('selected', this.checked);
         });
     });
-    
-    updateAllButtonStates();  // Update all button states after setting up task event listeners
 }
 
 // Render processing status
@@ -415,7 +330,6 @@ async function startProcessing() {
         
         // Update status immediately
         updateProcessingStatus();
-        updateAllButtonStates();  // Update all button states after starting processing
     } catch (error) {
         console.error('Failed to start processing:', error);
         showError(`Failed to start processing: ${error.message}`);
@@ -468,8 +382,8 @@ async function findMatchesNow() {
         // Reset button state
         if (findMatchesButton) {
             findMatchesButton.textContent = 'Find Matches';
+            findMatchesButton.disabled = false;
         }
-        updateFindMatchesButtonState();
     } catch (error) {
         console.error('Failed to find matches:', error);
         showError(`Failed to find matches: ${error.message}`);
@@ -478,8 +392,8 @@ async function findMatchesNow() {
         const findMatchesButton = document.getElementById('find-matches-button');
         if (findMatchesButton) {
             findMatchesButton.textContent = 'Find Matches';
+            findMatchesButton.disabled = false;
         }
-        updateFindMatchesButtonState();
     }
 }
 

@@ -1,101 +1,102 @@
 # Camera SSD Post-Processing Tool
 
-A web tool for processing recordings from dual camera setups, detecting SSDs, finding matching recordings, and processing with DaVinci Resolve.
+A web-based tool for processing recordings from dual camera setups. This application provides a user interface for detecting SSDs inserted into a Mac Studio, finding matching recordings, processing them with DaVinci Resolve, and optionally performing a secure erase.
 
 ## Features
 
-- Web interface with real-time feedback
-- Auto-detection of SSD drives
-- Matching recordings across multiple SSDs
-- DaVinci Resolve integration
-- Export options for media files
-- Optional formatting/secure erase
-- Institutional authentication support
-
-## Authentication
-
-The application supports institutional single sign-on:
-
-- Landing page for unauthenticated users
-- Authentication through configurable CAS server
-- Session management via encrypted cookies
-- Protected API endpoints with public static assets
+- Web-based user interface for real-time feedback
+- Automatic detection of SSD drives
+- Identification of matching recordings across multiple SSDs
+- Integration with DaVinci Resolve for post-processing
+- Creation of multicam clips and timelines
+- Optional secure erase of SSDs after processing
+- Task selection for customizable workflow
 
 ## Requirements
 
-- macOS
-- Go 1.16+
-- Python 3.6+
-- DaVinci Resolve Studio
-- Blackmagic camera SSDs
+- macOS (tested on Mac Studio)
+- Go 1.16 or higher
+- Python 3.6 or higher
+- DaVinci Resolve Studio (with scripting support)
+  disable automatic updates
+- Blackmagic camera SSDs with BRAW recordings
 - Web browser
 
 ## Installation
 
-1. Clone repository
-2. Configure `config.yaml`
-3. Run with `go run main.go`
-4. Access via `http://localhost:8080`
+1. Clone this repository
+2. Configure your settings in `config.yaml`
+3. Run the application:
 
-## TODO: Secure Deployment
 
-For isolated LAN environments:
 
-- [ ] Self-signed TLS certificates
-- [ ] Local hostfile configuration
-- [ ] HTTPS service configuration
-- [ ] Security hardening
+```bash
+go build uniklinik_post.go
+./uniklinik_post
+```
+
+4. Open your web browser and navigate to `http://localhost:8080`
+
+
+5. To set up the application to run at startup, follow the instructions for launchd on macOS:
+
 
 ## Configuration
 
-```yaml
-# Output location
-output_path: "/path/to/output/directory/"
+Edit the `config.yaml` file to configure your settings:
 
-# Known drive names
+```yaml
+# Path to save processed projects
+output_path: "/m/n/t"
+
+# Names of known drives to look for (optional)
 known_drive_names:
   - "CAM1_SSD"
   - "CAM2_SSD"
   - "BLACKMAGIC"
 
+# Whether to offer secure erase after processing
 secure_erase: true
 
+# Server configuration for web interface
 server:
   host: "localhost"
   port: 8080
-
-# Authentication settings
-cas:
-  enabled: true
-  server_url: "https://signon.example.org/cas"
-  service_url: "http://localhost:8080"  # If CAS is enabled, url must be resolvable by client, and tls must be developed (cross-origin issues with localhost and http)
-  session_secret: ""  # Auto-generated if empty
 ```
 
-## Processing Tasks
+## Usage
 
-1. **Export Standard Version**: Split-screen export (30 min)
-2. **Export Analysis Version**: For specialized processing (30 min)
-3. **Quick Format**: For SSDs in rotation (5 min)
-4. **Secure Erase**: Complete data removal (60 min)
-5. **Eject Drives**: Safe removal after processing
+1. Start the application and open the web interface in your browser
+2. Insert SSDs containing recordings from your cameras
+3. The application will automatically detect the SSDs and display them in the interface
+4. Select the SSDs you want to process
+5. Choose the tasks you want to perform (Import to DaVinci Resolve, Secure Erase)
+6. Click "Start Processing" to begin
+7. Monitor the progress in the web interface
 
 ## Workflow
 
-1. **Login** with institutional credentials
-2. **Select SSDs** with camera recordings
-3. **Choose tasks** to perform
-4. **Start processing** and monitor progress
-5. **Retrieve** processed files when complete
+1. Record footage on two Blackmagic cameras
+2. Insert both SSDs into the Mac Studio
+3. Use the web interface to select the SSDs and tasks
+4. The application finds matching recordings and processes them
+5. The Python script imports the recordings into DaVinci Resolve
+6. The processed project is saved to the configured output path
+7. Optionally, the SSDs can be securely erased
 
 ## Project Structure
 
-- `main.go`: Application entry point
-- `auth.go`: Authentication implementation
-- `config.go`: Configuration management
-- `disks.go`: SSD detection
-- `handlers.go`: HTTP request handlers
-- `resolve.go`: DaVinci Resolve integration
-- `state.go`: Application state management
-- `post.py`: Resolve automation script
-- `templates/`, `static/`, `resolve/assets/`: Resources
+- `main.go`: Main Go application with web server and SSD detection
+- `post.py`: Python script for DaVinci Resolve integration
+- `config.yaml`: Configuration file
+- `templates/`: HTML templates for the web interface
+- `static/`: Static assets (CSS, JavaScript) for the web interface
+
+## License
+
+This project is licensed under the MIT License - see the LICENSE file for details.
+
+## Acknowledgments
+
+- Based on the Blackmagic Camera Control REST API
+- Uses DaVinci Resolve's Python scripting API

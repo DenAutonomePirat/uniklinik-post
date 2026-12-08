@@ -7,12 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // Set up event listeners
     document.getElementById('start-button').addEventListener('click', startProcessing);
-    
-    // Add refresh button for manual disk updates
-    addDiskRefreshButton();
-    
-    // Add button to find matches
-    addFindMatchesButton();
+    document.getElementById('scan-recordings-button').addEventListener('click', scanAndFindMatches);
 });
 
 // Global state
@@ -20,68 +15,107 @@ let disks = [];
 let tasks = [];
 let processingStatus = {
     inProgress: false,
-    message: 'Ready',
+    message: 'Klar',
     progress: 0,
     error: ''
 };
 let matchingFiles = {};
+let selectedRecording = '';
 
 // Initialize the application
 async function initApp() {
     try {
         // Get initial data
         await Promise.all([
-            updateDiskStatus(),
             updateTasksList(),
-            updateProcessingStatus(),
-            updateMatchingFiles()
+            updateProcessingStatus()
         ]);
         
         console.log('Application initialized');
     } catch (error) {
         console.error('Failed to initialize app:', error);
-        showError('Failed to connect to the server. Please check your connection and try again.');
+        showError('Kunne ikke oprette forbindelse til serveren. Kontrollér forbindelsen, og prøv igen.');
     }
 }
 
-// Update disk status
-async function updateDiskStatus() {
+// Scan attached SSD cards and find matching recordings in one step
+async function scanAndFindMatches() {
+    const scanButton = document.getElementById('scan-recordings-button');
+    if (!scanButton || scanButton.disabled) return;
+
+    scanButton.disabled = true;
+    scanButton.textContent = 'Scanner SSD-kort...';
+    disks = [];
+    matchingFiles = {};
+    selectedRecording = '';
+    renderDisks();
+    document.getElementById('matching-files-container').innerHTML =
+        '<p class="loading">Venter på SSD-kort...</p>';
+    updateRecordingSetupStatus('Scanner efter SSD-kort...');
+
     try {
-        // Show loading indicator on the button if it exists
-        const refreshButton = document.getElementById('refresh-disks-button');
-        if (refreshButton) {
-            refreshButton.textContent = 'Scanning...';
-            refreshButton.disabled = true;
-        }
-        
         const response = await fetch('/api/disks');
         if (!response.ok) {
             throw new Error(`Server returned ${response.status}: ${response.statusText}`);
         }
         
         disks = await response.json();
+        if (!Array.isArray(disks)) {
+            throw new Error('Serveren returnerede en ugyldig liste over SSD-kort.');
+        }
         renderDisks();
-        
-        // Update connection status
+
         document.getElementById('connection-status').className = 'connected';
-        document.getElementById('connection-status').textContent = 'Connected';
-        
-        // Reset button state
-        if (refreshButton) {
-            refreshButton.textContent = 'Scan for Disks';
-            refreshButton.disabled = false;
+        document.getElementById('connection-status').textContent = 'Forbundet';
+
+        if (disks.length !== 2) {
+            const message = disks.length === 0
+                ? 'Der blev ikke fundet nogen SSD-kort. Tilslut begge kort, og scan igen.'
+                : `Der blev fundet ${disks.length} SSD-kort. Tilslut præcis to kort, og scan igen.`;
+            updateRecordingSetupStatus(message);
+            document.getElementById('matching-files-container').innerHTML =
+                `<p class="no-matches">${escapeHTML(message)}</p>`;
+            showError(message);
+            return;
         }
+
+        disks.forEach(disk => {
+            disk.selected = true;
+        });
+        renderDisks();
+        updateRecordingSetupStatus('To SSD-kort fundet. Finder matchende optagelser...');
+        document.getElementById('matching-files-container').innerHTML =
+            '<p class="loading">Finder matchende optagelser...</p>';
+
+        const matchingResponse = await fetch('/api/find-matches', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                selectedDisks: disks.map(disk => disk.identifier)
+            })
+        });
+        if (!matchingResponse.ok) {
+            const errorMessage = await matchingResponse.text();
+            throw new Error(errorMessage || `Serverfejl (${matchingResponse.status}).`);
+        }
+
+        matchingFiles = await matchingResponse.json();
+        renderMatchingFiles();
+        const readyMatchCount = Object.values(matchingFiles).filter(recording => recording.ready).length;
+        updateRecordingSetupStatus(readyMatchCount > 0
+            ? `${readyMatchCount} matchende optagelsespar fundet. Vælg det ønskede par.`
+            : 'Ingen match fundet. Kontrollér filerne på de valgte SSD-kort.');
     } catch (error) {
-        console.error('Failed to update disk status:', error);
-        document.getElementById('connection-status').className = 'disconnected';
-        document.getElementById('connection-status').textContent = 'Disconnected';
-        
-        // Reset button state with error indication
-        const refreshButton = document.getElementById('refresh-disks-button');
-        if (refreshButton) {
-            refreshButton.textContent = 'Scan Failed - Try Again';
-            refreshButton.disabled = false;
-        }
+        console.error('Failed to scan disks and find matches:', error);
+        showError(`Kunne ikke scanne SSD-kortene eller finde matchende optagelser: ${getLocalizedErrorMessage(error)}`);
+        updateRecordingSetupStatus('Søgningen mislykkedes. Tryk på scan-knappen for at prøve igen.');
+        document.getElementById('matching-files-container').innerHTML =
+            '<p class="no-matches">Søgningen mislykkedes. Tryk på scan-knappen for at prøve igen.</p>';
+    } finally {
+        scanButton.disabled = false;
+        scanButton.textContent = 'Scan SSD-kort og find optagelsespar';
     }
 }
 
@@ -118,27 +152,12 @@ async function updateProcessingStatus() {
     }
 }
 
-// Update matching files
-async function updateMatchingFiles() {
-    try {
-        const response = await fetch('/api/matching-files');
-        if (!response.ok) {
-            throw new Error(`Server returned ${response.status}: ${response.statusText}`);
-        }
-        
-        matchingFiles = await response.json();
-        renderMatchingFiles();
-    } catch (error) {
-        console.error('Failed to update matching files:', error);
-    }
-}
-
 // Render disks
 function renderDisks() {
     const container = document.getElementById('disks-container');
     
     if (disks.length === 0) {
-        container.innerHTML = '<p class="no-matches">No SSDs detected. Please insert SSDs to begin.</p>';
+        container.innerHTML = '<p class="no-matches">SSD-kortene vises her efter scanning.</p>';
         return;
     }
     
@@ -151,14 +170,13 @@ function renderDisks() {
         html += `
             <div class="disk-card ${disk.selected ? 'selected' : ''}" data-id="${disk.identifier}">
                 <div class="disk-header">
-                    <div class="disk-name">${disk.name || 'Unnamed Disk'}</div>
-                    <input type="checkbox" class="disk-select" ${disk.selected ? 'checked' : ''}>
+                    <div class="disk-name">${disk.name || 'Ukendt disk'}</div>
                 </div>
                 <div class="disk-info">
-                    <p><strong>Identifier:</strong> ${disk.identifier}</p>
-                    <p><strong>Size:</strong> ${disk.size}</p>
-                    <p><strong>Mount Point:</strong> ${disk.mountPoint}</p>
-                    <p><strong>BRAW Files:</strong> ${brawFiles.length}</p>
+                    <p><strong>Identifikation:</strong> ${disk.identifier}</p>
+                    <p><strong>Størrelse:</strong> ${disk.size}</p>
+                    <p><strong>Placering:</strong> ${disk.mountPoint}</p>
+                    <p><strong>BRAW-filer:</strong> ${brawFiles.length}</p>
                 </div>
                 ${brawFiles.length > 0 ? `
                     <div class="disk-files">
@@ -172,32 +190,6 @@ function renderDisks() {
     });
     
     container.innerHTML = html;
-    
-    // Add event listeners to disk cards
-    document.querySelectorAll('.disk-card').forEach(card => {
-        card.addEventListener('click', function(e) {
-            // Don't toggle if clicking on the checkbox directly
-            if (e.target.classList.contains('disk-select')) return;
-            
-            const checkbox = this.querySelector('.disk-select');
-            checkbox.checked = !checkbox.checked;
-            
-            // Toggle selected class
-            this.classList.toggle('selected', checkbox.checked);
-            
-            // Update matching files when selection changes
-            setTimeout(updateMatchingFiles, 100);
-        });
-        
-        // Add event listener to checkbox
-        const checkbox = card.querySelector('.disk-select');
-        checkbox.addEventListener('change', function() {
-            card.classList.toggle('selected', this.checked);
-            
-            // Update matching files when selection changes
-            setTimeout(updateMatchingFiles, 100);
-        });
-    });
 }
 
 // Render tasks
@@ -205,7 +197,7 @@ function renderTasks() {
     const container = document.getElementById('tasks-container');
     
     if (tasks.length === 0) {
-        container.innerHTML = '<p class="loading">No tasks available.</p>';
+        container.innerHTML = '<p class="loading">Ingen opgaver er tilgængelige.</p>';
         return;
     }
     
@@ -258,7 +250,7 @@ function renderProcessingStatus() {
     progressBar.textContent = `${processingStatus.progress}%`;
     
     if (processingStatus.error) {
-        errorMessage.textContent = processingStatus.error;
+        errorMessage.textContent = `Fejl: ${processingStatus.error}`;
         errorMessage.style.display = 'block';
     } else {
         errorMessage.style.display = 'none';
@@ -268,46 +260,90 @@ function renderProcessingStatus() {
 // Render matching files
 function renderMatchingFiles() {
     const container = document.getElementById('matching-files-container');
+    const recordings = Object.entries(matchingFiles).sort(([first], [second]) => first.localeCompare(second));
     
-    if (Object.keys(matchingFiles).length === 0) {
-        container.innerHTML = '<p class="no-matches">No matching recordings found yet. Select disks to find matches.</p>';
+    if (recordings.length === 0) {
+        const message = disks.length === 2
+            ? 'Der blev ikke fundet matchende optagelser på de valgte SSD-kort.'
+            : 'Scan kortene for at vise matchende optagelser.';
+        container.innerHTML = `<p class="no-matches">${message}</p>`;
         return;
+    }
+
+    if (!recordings.some(([recordingID, recording]) => recordingID === selectedRecording && recording.ready)) {
+        selectedRecording = '';
     }
     
     let html = '';
     
-    for (const [base, files] of Object.entries(matchingFiles)) {
+    for (const [recordingID, recording] of recordings) {
+        const checked = recordingID === selectedRecording ? 'checked' : '';
+        const disabled = recording.ready ? '' : 'disabled';
         html += `
             <div class="matching-group">
-                <div class="matching-group-title">Recording: ${base}</div>
+                <label class="matching-group-title">
+                    <input type="radio" name="recording-select" data-recording-id="${escapeHTML(recordingID)}" ${checked} ${disabled}>
+                    Optagelse: ${escapeHTML(recordingID)}
+                </label>
+                ${recording.ready ? '' : `<p class="no-matches">${escapeHTML(recording.message)}</p>`}
                 <ul class="matching-files-list">
-                    ${files.map(file => `<li>${file}</li>`).join('')}
+                    ${recording.files.map(file => `<li>${escapeHTML(file.split('/').pop())}</li>`).join('')}
                 </ul>
             </div>
         `;
     }
     
     container.innerHTML = html;
+    container.querySelectorAll('input[name="recording-select"]').forEach(radio => {
+        radio.addEventListener('change', function() {
+            selectedRecording = this.dataset.recordingId;
+        });
+    });
+}
+
+function getSelectedDiskIDs() {
+    return disks.filter(disk => disk.selected).map(disk => disk.identifier);
+}
+
+function updateRecordingSetupStatus(message) {
+    const status = document.getElementById('recording-setup-status');
+    if (!status) return;
+
+    if (message) {
+        status.textContent = message;
+        return;
+    }
+
+    status.textContent = disks.length === 2
+        ? 'To SSD-kort fundet.'
+        : 'Indsæt begge SSD-kort, og scan for at vise optagelserne.';
 }
 
 // Start processing
 async function startProcessing() {
     // Get selected disks
-    const selectedDisks = Array.from(document.querySelectorAll('.disk-select:checked'))
-        .map(checkbox => checkbox.closest('.disk-card').dataset.id);
+    const selectedDisks = getSelectedDiskIDs();
     
     // Get selected tasks
     const selectedTasks = Array.from(document.querySelectorAll('.task-checkbox:checked'))
         .map(checkbox => checkbox.closest('.task-item').dataset.id);
+    const selectedRecordingInput = document.querySelector('input[name="recording-select"]:checked');
+    const selectedRecordingId = selectedRecordingInput ? selectedRecordingInput.dataset.recordingId : '';
+    const archiveTaskSelected = selectedTasks.some(task => task === 'import' || task === 'importToAi');
     
-    // Check if at least one disk and one task is selected
-    if (selectedDisks.length === 0) {
-        showError('Please select at least one disk to process.');
+    // Processing always requires a pair of SSD cards and at least one task.
+    if (selectedDisks.length !== 2) {
+        showError('Vælg præcis to SSD-kort for at starte behandlingen.');
         return;
     }
     
     if (selectedTasks.length === 0) {
-        showError('Please select at least one task to perform.');
+        showError('Vælg mindst én opgave.');
+        return;
+    }
+
+    if (archiveTaskSelected && !selectedRecordingId) {
+        showError('Vælg et komplet optagelsespar til arkivering.');
         return;
     }
     
@@ -319,82 +355,40 @@ async function startProcessing() {
             },
             body: JSON.stringify({
                 selectedDisks,
-                selectedTasks
+                selectedTasks,
+                selectedRecording: selectedRecordingId
             })
         });
         
         if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.error || `Server returned ${response.status}: ${response.statusText}`);
+            const errorMessage = await response.text();
+            throw new Error(errorMessage || `Serverfejl (${response.status}).`);
         }
         
         // Update status immediately
         updateProcessingStatus();
     } catch (error) {
         console.error('Failed to start processing:', error);
-        showError(`Failed to start processing: ${error.message}`);
+        showError(`Kunne ikke starte behandlingen: ${getLocalizedErrorMessage(error)}`);
     }
 }
 
-// Find matches manually
-async function findMatchesNow() {
-    // Get selected disks
-    const selectedDisks = Array.from(document.querySelectorAll('.disk-select:checked'))
-        .map(checkbox => checkbox.closest('.disk-card').dataset.id);
-    
-    // Check if at least one disk is selected
-    if (selectedDisks.length === 0) {
-        showError('Please select at least one disk to find matches.');
-        return;
+function escapeHTML(value) {
+    return String(value).replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
+}
+
+function getLocalizedErrorMessage(error) {
+    if (error instanceof TypeError) {
+        return 'Kontrollér forbindelsen, og prøv igen.';
     }
-    
-    try {
-        // Update button state
-        const findMatchesButton = document.getElementById('find-matches-button');
-        if (findMatchesButton) {
-            findMatchesButton.textContent = 'Searching...';
-            findMatchesButton.disabled = true;
-        }
-        
-        // Show searching message
-        document.getElementById('matching-files-container').innerHTML = 
-            '<p class="loading">Searching for matching recordings...</p>';
-        
-        const response = await fetch('/api/find-matches', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                selectedDisks
-            })
-        });
-        
-        if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.error || `Server returned ${response.status}: ${response.statusText}`);
-        }
-        
-        // Update matching files with the response
-        matchingFiles = await response.json();
-        renderMatchingFiles();
-        
-        // Reset button state
-        if (findMatchesButton) {
-            findMatchesButton.textContent = 'Find Matches';
-            findMatchesButton.disabled = false;
-        }
-    } catch (error) {
-        console.error('Failed to find matches:', error);
-        showError(`Failed to find matches: ${error.message}`);
-        
-        // Reset button state with error
-        const findMatchesButton = document.getElementById('find-matches-button');
-        if (findMatchesButton) {
-            findMatchesButton.textContent = 'Find Matches';
-            findMatchesButton.disabled = false;
-        }
-    }
+
+    return error.message;
 }
 
 // Show error message
@@ -407,44 +401,4 @@ function showError(message) {
     setTimeout(() => {
         errorMessage.style.display = 'none';
     }, 5000);
-}
-
-// Add disk refresh button
-function addDiskRefreshButton() {
-    const container = document.querySelector('.disks-section h2') || 
-                       document.getElementById('disks-container').previousElementSibling;
-    
-    if (container) {
-        // Create refresh button if it doesn't exist
-        if (!document.getElementById('refresh-disks-button')) {
-            const refreshButton = document.createElement('button');
-            refreshButton.id = 'refresh-disks-button';
-            refreshButton.className = 'refresh-button';
-            refreshButton.textContent = 'Scan for Disks';
-            refreshButton.addEventListener('click', updateDiskStatus);
-            
-            // Insert after the heading
-            container.parentNode.insertBefore(refreshButton, container.nextSibling);
-        }
-    }
-}
-
-// Add find matches button
-function addFindMatchesButton() {
-    const container = document.querySelector('.matching-files-section h2') || 
-                       document.getElementById('matching-files-container').previousElementSibling;
-    
-    if (container) {
-        // Create button if it doesn't exist
-        if (!document.getElementById('find-matches-button')) {
-            const findMatchesButton = document.createElement('button');
-            findMatchesButton.id = 'find-matches-button';
-            findMatchesButton.className = 'refresh-button';
-            findMatchesButton.textContent = 'Find Matches';
-            findMatchesButton.addEventListener('click', findMatchesNow);
-            
-            // Insert after the heading
-            container.parentNode.insertBefore(findMatchesButton, container.nextSibling);
-        }
-    }
 }

@@ -8,7 +8,8 @@
 
         <key>ProgramArguments</key>
         <array>
-            <string>/usr/local/bin/uniklinik_post/uniklinik_post</string>
+            <string>/bin/sh</string>
+            <string>/usr/local/bin/uniklinik_post/start_with_nas.sh</string>
         </array>
 
         <key>WorkingDirectory</key>
@@ -22,6 +23,9 @@
 
         <key>KeepAlive</key>
         <true/>
+
+        <key>ThrottleInterval</key>
+        <integer>30</integer>
 
         <key>StandardOutPath</key>
         <string>/var/log/uniklinik/uniklinik_post.log</string>

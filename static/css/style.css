@@ -180,6 +180,29 @@ footer {
 }
 
 /* Matching files */
+.recording-instructions {
+    margin-bottom: 1rem;
+    color: #555;
+    text-align: center;
+}
+
+.recording-setup .section-title {
+    margin-bottom: 0.75rem;
+}
+
+.recording-setup .button-container {
+    margin: 0.5rem 0 1rem;
+}
+
+.recording-setup-status {
+    color: #555;
+    text-align: center;
+}
+
+.recording-subtitle {
+    margin: 1.5rem 0 0.75rem;
+}
+
 .matching-files-container {
     padding: 1rem;
     background-color: #f9f9f9;

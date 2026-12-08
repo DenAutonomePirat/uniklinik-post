@@ -237,6 +237,20 @@ def parse_input_file(file_path):
     
     return recordings
 
+def available_version_directory(base_directory, filename):
+    if not os.path.lexists(os.path.join(base_directory, filename)):
+        return base_directory
+
+    version = 2
+    while True:
+        version_directory = os.path.join(base_directory, f"v{version}")
+        if not os.path.lexists(version_directory):
+            return version_directory
+        if os.path.isdir(version_directory) and not os.listdir(version_directory):
+            return version_directory
+        version += 1
+
+
 # Main processing function
 def process_recordings():
 
@@ -254,6 +268,22 @@ def process_recordings():
         sys.exit(1)
     if not os.path.exists(args.input_right):
         print(f"Error: Right input file does not exist: {args.input_right}")
+        sys.exit(1)
+
+    input_filename = os.path.basename(args.input_left)
+    filename_parts = os.path.splitext(input_filename)[0].split("_")
+    if len(filename_parts) < 3 or not filename_parts[0] or not filename_parts[1]:
+        print(f"Error: Input filename does not contain a valid recording ID: {input_filename}")
+        sys.exit(1)
+
+    targetFilename = "_".join(filename_parts[:-1])
+    exportClipName = targetFilename
+    fileExtension = ".mp4"
+    baseTargetDirectory = os.path.join(args.output_path, filename_parts[0], filename_parts[1])
+    targetDirectory = available_version_directory(baseTargetDirectory, exportClipName + fileExtension)
+    exportedFilePath = os.path.join(targetDirectory, exportClipName + fileExtension)
+    if os.path.lexists(exportedFilePath):
+        print(f"Error: Output file already exists; refusing to overwrite: {exportedFilePath}")
         sys.exit(1)
         
     # Create a new project
@@ -293,6 +323,7 @@ def process_recordings():
     if not os.path.exists(args.output_path):
         print(f"Output directory does not exist. Creating: {args.output_path}")
         os.makedirs(args.output_path)
+    os.makedirs(targetDirectory, exist_ok=True)
         
     # Create a temporary timeline and append clips to it
     tempTimeline = media_pool.CreateEmptyTimeline('1 Temp Timeline')
@@ -385,13 +416,7 @@ def process_recordings():
 
 
 
-    # target directory for rendered file derived from filename of left clip, with _CAMx subtituted with _SPLIT
-    # 0001_2222_01_20260513_TERAPI1_CAM2.braw returns args.output_path/0001/2222/
-
-    targetDirectory = args.output_path + os.path.sep + os.path.basename(args.input_left).split("_")[0] + os.path.sep + os.path.basename(args.input_left).split("_")[1] + os.path.sep
     print(f"Target directory for rendered file: {targetDirectory}")
-
-    targetFilename = os.path.basename("_".join(args.input_left.split("_")[:-1]))
 
     #Setup render format and codec
     renderFormats = project.GetRenderFormats()
@@ -405,7 +430,6 @@ def process_recordings():
     project.SetCurrentRenderFormatAndCodec(format, codec)
 
     # Setup render export parameters
-    exportClipName = targetFilename
     TimecodeIn = finalTimeline.GetStartFrame()
     print ("Timecode In: ", TimecodeIn)
     TimecodeOut = finalTimeline.GetEndFrame()
@@ -490,8 +514,6 @@ def process_recordings():
         print("Rendering Complete!!")
 
     #Check Rendered file
-    fileExtension = ".mp4"
-    exportedFilePath = targetDirectory + exportClipName + fileExtension
     exportedFileName = exportClipName + fileExtension
     print(exportedFilePath)
 

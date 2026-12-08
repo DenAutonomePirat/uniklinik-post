@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,7 @@ type Config struct {
 	TemplatePath    string   `yaml:"template_path"`
 	KnownDriveNames []string `yaml:"known_drive_names"`
 	OutputPath      string   `yaml:"output_path"`
+	AIOutputPath    string   `yaml:"ai_output_path"`
 	SecureErase     bool     `yaml:"secure_erase"`
 	Server          struct {
 		Host string `yaml:"host"`
@@ -86,12 +88,18 @@ type ProcessingStatus struct {
 	Error      string `json:"error"`
 }
 
+type MatchingRecording struct {
+	Files   []string `json:"files"`
+	Ready   bool     `json:"ready"`
+	Message string   `json:"message"`
+}
+
 // AppState represents the current state of the application
 type AppState struct {
-	Disks            []DiskStatus        `json:"disks"`
-	Tasks            []ProcessingTask    `json:"tasks"`
-	ProcessingStatus ProcessingStatus    `json:"processingStatus"`
-	MatchingFiles    map[string][]string `json:"matchingFiles"`
+	Disks            []DiskStatus                 `json:"disks"`
+	Tasks            []ProcessingTask             `json:"tasks"`
+	ProcessingStatus ProcessingStatus             `json:"processingStatus"`
+	MatchingFiles    map[string]MatchingRecording `json:"matchingFiles"`
 	mu               sync.Mutex
 }
 
@@ -117,6 +125,9 @@ func init() {
 	if err != nil {
 		log.Fatalf("Error parsing config file: %v", err)
 	}
+	if config.AIOutputPath == "" && config.OutputPath != "" {
+		config.AIOutputPath = filepath.Join(config.OutputPath, "AI")
+	}
 
 	// Initialize HTTP client with timeout
 	httpClient = &http.Client{
@@ -130,18 +141,18 @@ func init() {
 	appState = AppState{
 		Disks: []DiskStatus{},
 		Tasks: []ProcessingTask{
-			{ID: "import", Name: "Export Student version to Fileshare", Description: "Export matching recordings as plit screen to Fileshare (30 min)", Selected: true},
-			{ID: "importToAi", Name: "Export Ai version to Fileshare", Description: "Export matching recordings as split screen to Fileshare (30 min)", Selected: true},
-			{ID: "quickFormat", Name: "Quick Format", Description: "Quick format the SSDs after processing, should be done SSDs are in rotation (5 min)", Selected: false},
-			{ID: "erase", Name: "Secure Erase", Description: "Securely erase the SSDs after processing, should be done when returning SSDs to storage (60 min)", Selected: false},
-			{ID: "eject", Name: "Eject Drives", Description: "Eject the drives after processing", Selected: false},
+			{ID: "import", Name: "Arkiver studenterudgave", Description: "Denne vælges altid. Hvis eksporten findes i forvejen, gemmes en ny version.", Selected: true},
+			{ID: "importToAi", Name: "Arkiver AI-udgave", Description: "Vælges når der foreligger samtykke til forskning. Eksisterende filer overskrives ikke.", Selected: false},
+			{ID: "quickFormat", Name: "Hurtig formatering", Description: "Hurtig formatering af SSD-kortene efter overførsel til arkivet. Anvendes når kortene skal genbruges senere samme dag (ca. 5 min.). Kræver at alle optagelser er arkiveret.", Selected: false},
+			{ID: "erase", Name: "Sikker sletning", Description: "Sikker sletning af SSD-kortene efter overførsel til arkivet. Anvendes ved dagens sidste klient inden opbevaring i arkivskabet (ca. 60 min.). Kræver at alle optagelser er arkiveret.", Selected: false},
+			{ID: "eject", Name: "Fjern SSD-kort sikkert", Description: "Skub SSD-kortene ud, så de kan fjernes sikkert.", Selected: false},
 		},
 		ProcessingStatus: ProcessingStatus{
 			InProgress: false,
-			Message:    "Ready",
+			Message:    "Klar",
 			Progress:   0,
 		},
-		MatchingFiles: make(map[string][]string),
+		MatchingFiles: make(map[string]MatchingRecording),
 	}
 
 	// Initialize CAS authentication if enabled
@@ -541,35 +552,71 @@ func apiMatchingFilesHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(appState.MatchingFiles)
 }
 
+func validateSelectedDiskIDs(selectedIDs []string, disks []DiskStatus) (map[string]struct{}, error) {
+	selected := make(map[string]struct{}, len(selectedIDs))
+	for _, identifier := range selectedIDs {
+		if strings.TrimSpace(identifier) == "" {
+			return nil, fmt.Errorf("Vælg præcis to forskellige SSD-kort.")
+		}
+		if _, exists := selected[identifier]; exists {
+			return nil, fmt.Errorf("Vælg præcis to forskellige SSD-kort.")
+		}
+		selected[identifier] = struct{}{}
+	}
+	if len(selected) != 2 {
+		return nil, fmt.Errorf("Vælg præcis to forskellige SSD-kort.")
+	}
+
+	available := make(map[string]struct{}, len(disks))
+	for _, disk := range disks {
+		if _, requested := selected[disk.Identifier]; requested {
+			available[disk.Identifier] = struct{}{}
+		}
+	}
+	if len(available) != 2 {
+		return nil, fmt.Errorf("De valgte SSD-kort blev ikke fundet. Scan efter kortene igen.")
+	}
+
+	return selected, nil
+}
+
+func setSelectedDisks(selectedIDs []string) error {
+	selected, err := validateSelectedDiskIDs(selectedIDs, appState.Disks)
+	if err != nil {
+		return err
+	}
+	for i := range appState.Disks {
+		_, appState.Disks[i].Selected = selected[appState.Disks[i].Identifier]
+	}
+	return nil
+}
+
 // apiStartProcessingHandler starts the processing of selected disks and tasks
 func apiStartProcessingHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		http.Error(w, "Metoden er ikke tilladt.", http.StatusMethodNotAllowed)
 		return
 	}
 
 	// Parse request body
 	var requestData struct {
-		SelectedDisks []string `json:"selectedDisks"`
-		SelectedTasks []string `json:"selectedTasks"`
+		SelectedDisks     []string `json:"selectedDisks"`
+		SelectedTasks     []string `json:"selectedTasks"`
+		SelectedRecording string   `json:"selectedRecording"`
 	}
 
 	err := json.NewDecoder(r.Body).Decode(&requestData)
 	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		http.Error(w, "Ugyldigt indhold i forespørgslen.", http.StatusBadRequest)
 		return
 	}
 
 	// Update selected disks
 	appState.mu.Lock()
-	for i := range appState.Disks {
-		appState.Disks[i].Selected = false
-		for _, selectedDisk := range requestData.SelectedDisks {
-			if appState.Disks[i].Identifier == selectedDisk {
-				appState.Disks[i].Selected = true
-				break
-			}
-		}
+	if err := setSelectedDisks(requestData.SelectedDisks); err != nil {
+		appState.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	// Update selected tasks
@@ -583,18 +630,34 @@ func apiStartProcessingHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	archiveSelected := false
+	for _, task := range appState.Tasks {
+		if task.Selected && (task.ID == "import" || task.ID == "importToAi") {
+			archiveSelected = true
+			break
+		}
+	}
+	if archiveSelected {
+		recording, ok := appState.MatchingFiles[requestData.SelectedRecording]
+		if !ok || !recording.Ready {
+			appState.mu.Unlock()
+			http.Error(w, "Vælg et komplet optagelsespar før arkivering.", http.StatusBadRequest)
+			return
+		}
+	}
+
 	// Start processing in a goroutine
 	if !appState.ProcessingStatus.InProgress {
 		appState.ProcessingStatus.InProgress = true
-		appState.ProcessingStatus.Message = "Starting processing..."
+		appState.ProcessingStatus.Message = "Starter behandlingen..."
 		appState.ProcessingStatus.Progress = 0
 		appState.ProcessingStatus.Error = ""
 		appState.mu.Unlock()
 
-		go processSelectedDisks()
+		go processSelectedDisks(requestData.SelectedRecording)
 	} else {
 		appState.mu.Unlock()
-		http.Error(w, "Processing already in progress", http.StatusConflict)
+		http.Error(w, "En behandling er allerede i gang.", http.StatusConflict)
 		return
 	}
 
@@ -681,15 +744,9 @@ func getPartitionByIdentifier(identifier string) []Partition {
 	return result
 }
 
-// findMatchingRecordings finds matching BRAW files between partitions
-func findMatchingRecordings(partitions []Partition) (map[string][]string, error) {
-	// Map to store matching recordings (filename base -> list of full paths)
-	matches := make(map[string][]string)
-	fmt.Printf("Finding largest BRAW files for partitions: %+v\n", partitions)
-
-	// Find largest BRAW file in each partition
-	var largestFiles []string
-
+// findMatchingRecordings groups BRAW files into pairs by their filename prefix.
+func findMatchingRecordings(partitions []Partition) (map[string]MatchingRecording, error) {
+	groupedFiles := make(map[string][]string)
 	for _, p := range partitions {
 		brawFiles, err := p.GetBrawFiles()
 		if err != nil {
@@ -697,49 +754,74 @@ func findMatchingRecordings(partitions []Partition) (map[string][]string, error)
 			continue
 		}
 
-		// Skip if no BRAW files
-		if len(brawFiles) == 0 {
-			continue
-		}
-
-		// Find largest file
-		var largestFile string
-		var largestSize int64 = 0
-
 		for _, brawFile := range brawFiles {
-			fileInfo, err := os.Stat(brawFile)
-			if err != nil {
-				log.Printf("Error getting file info for %s: %v", brawFile, err)
-				continue
+			recordingID, _, validName := recordingFileParts(brawFile)
+			if !validName {
+				recordingID = strings.TrimSuffix(filepath.Base(brawFile), filepath.Ext(brawFile))
 			}
-
-			if fileInfo.Size() > largestSize {
-				largestSize = fileInfo.Size()
-				largestFile = brawFile
-			}
-		}
-
-		if largestFile != "" {
-			fmt.Printf("Largest BRAW file in partition %s: %s (size: %d bytes)\n",
-				p.Identifier, largestFile, largestSize)
-			largestFiles = append(largestFiles, largestFile)
+			groupedFiles[recordingID] = append(groupedFiles[recordingID], brawFile)
 		}
 	}
 
-	// Add the list of largest files to matches if there are at least 2 files
-	if len(largestFiles) >= 2 {
-		matches["LARGEST_FILES"] = largestFiles
+	matches := make(map[string]MatchingRecording, len(groupedFiles))
+	for recordingID, files := range groupedFiles {
+		sort.Strings(files)
+		ready, message := validateRecordingPair(files)
+		matches[recordingID] = MatchingRecording{
+			Files:   files,
+			Ready:   ready,
+			Message: message,
+		}
 	}
 
-	fmt.Printf("Found matches: %+v\n", matches)
 	return matches, nil
 }
 
+func recordingFileParts(sourcePath string) (recordingID, cameraID string, valid bool) {
+	filename := strings.TrimSuffix(filepath.Base(sourcePath), filepath.Ext(sourcePath))
+	separator := strings.LastIndex(filename, "_")
+	if separator <= 0 || separator == len(filename)-1 {
+		return filename, "", false
+	}
+
+	recordingID = filename[:separator]
+	cameraID = filename[separator+1:]
+	parts := strings.Split(recordingID, "_")
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" || parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." {
+		return recordingID, cameraID, false
+	}
+
+	return recordingID, cameraID, true
+}
+
+func validateRecordingPair(files []string) (bool, string) {
+	if len(files) < 2 {
+		return false, "Der mangler en fil fra det andet kamera."
+	}
+	if len(files) > 2 {
+		return false, "Der er flere end to filer med dette optagelses-ID. Kontroller SSD-kortene."
+	}
+
+	firstID, firstCamera, firstValid := recordingFileParts(files[0])
+	secondID, secondCamera, secondValid := recordingFileParts(files[1])
+	if !firstValid || !secondValid || firstID != secondID {
+		return false, "Filnavnene indeholder ikke et gyldigt, ens optagelses-ID."
+	}
+	if strings.EqualFold(firstCamera, secondCamera) {
+		return false, "Begge filer ser ud til at komme fra samme kamera."
+	}
+	if filepath.Clean(filepath.Dir(files[0])) == filepath.Clean(filepath.Dir(files[1])) {
+		return false, "Begge filer ligger på samme SSD-kort."
+	}
+
+	return true, ""
+}
+
 // processSelectedDisks processes the selected disks with the selected tasks
-func processSelectedDisks() {
+func processSelectedDisks(selectedRecording string) {
 	appState.mu.Lock()
 	// Update status
-	appState.ProcessingStatus.Message = "Finding matching recordings..."
+	appState.ProcessingStatus.Message = "Søger efter matchende optagelser..."
 	appState.ProcessingStatus.Progress = 10
 	appState.mu.Unlock()
 
@@ -760,7 +842,7 @@ func processSelectedDisks() {
 	if err != nil {
 		appState.mu.Lock()
 		appState.ProcessingStatus.InProgress = false
-		appState.ProcessingStatus.Message = "Error finding matching recordings"
+		appState.ProcessingStatus.Message = "Fejl ved søgning efter matchende optagelser"
 		appState.ProcessingStatus.Error = err.Error()
 		appState.mu.Unlock()
 		return
@@ -768,7 +850,7 @@ func processSelectedDisks() {
 
 	appState.mu.Lock()
 	appState.MatchingFiles = matches
-	appState.ProcessingStatus.Message = "Found matching recordings"
+	appState.ProcessingStatus.Message = "Matchende optagelser fundet"
 	appState.ProcessingStatus.Progress = 20
 	appState.mu.Unlock()
 
@@ -791,11 +873,31 @@ func processSelectedDisks() {
 	}
 	appState.mu.Unlock()
 
-	// Check if we have any matches - only affects import tasks
-	noMatches := len(matches) == 0
+	var selectedFiles []string
+	if importSelected || importToAiSelected {
+		recording, ok := matches[selectedRecording]
+		if !ok || !recording.Ready {
+			appState.mu.Lock()
+			appState.ProcessingStatus.InProgress = false
+			appState.ProcessingStatus.Message = "Den valgte optagelse er ikke længere tilgængelig"
+			appState.ProcessingStatus.Error = "Søg efter optagelser igen, og vælg et komplet optagelsespar."
+			appState.mu.Unlock()
+			return
+		}
+		selectedFiles = recording.Files
+	}
+
+	// Check if any complete recording pairs were found.
+	noMatches := true
+	for _, recording := range matches {
+		if recording.Ready {
+			noMatches = false
+			break
+		}
+	}
 	if noMatches {
 		appState.mu.Lock()
-		appState.ProcessingStatus.Message = "No matching recordings found. Skipping import tasks."
+		appState.ProcessingStatus.Message = "Ingen komplette optagelsespar fundet."
 		appState.ProcessingStatus.Progress = 30
 		appState.mu.Unlock()
 
@@ -805,22 +907,24 @@ func processSelectedDisks() {
 	}
 
 	// Run selected import tasks only if matches were found
-	if importSelected || importToAiSelected {
+	if importSelected {
 		appState.mu.Lock()
-		appState.ProcessingStatus.Message = "Importing to DaVinci Resolve..."
+		appState.ProcessingStatus.Message = "Overfører til DaVinci Resolve..."
 		appState.ProcessingStatus.Progress = 40
 		appState.mu.Unlock()
 
-		err := runPostProcessScript(matches, config.OutputPath)
+		err := runPostProcessScript(selectedFiles, config.OutputPath)
 		if err != nil {
 			appState.mu.Lock()
-			appState.ProcessingStatus.Message = "Error importing to DaVinci Resolve"
+			appState.ProcessingStatus.Message = "Fejl ved overførsel til DaVinci Resolve"
 			appState.ProcessingStatus.Error = err.Error()
 			appState.ProcessingStatus.Progress = 50
+			appState.ProcessingStatus.InProgress = false
 			appState.mu.Unlock()
+			return
 		} else {
 			appState.mu.Lock()
-			appState.ProcessingStatus.Message = "Import to DaVinci Resolve completed"
+			appState.ProcessingStatus.Message = "Overførsel til DaVinci Resolve fuldført"
 			appState.ProcessingStatus.Progress = 60
 			appState.mu.Unlock()
 		}
@@ -831,22 +935,56 @@ func processSelectedDisks() {
 		appState.mu.Unlock()
 	}
 
+	// Run import to AI task if selected
+	if importToAiSelected {
+		aiProgress := 40
+		if importSelected {
+			aiProgress = 65
+		}
+		appState.mu.Lock()
+		appState.ProcessingStatus.Message = "Kopierer filer til AI-arkivet..."
+		appState.ProcessingStatus.Progress = aiProgress
+		appState.mu.Unlock()
+		if err := copyMatchedFilesToAI(selectedFiles, config.AIOutputPath); err != nil {
+			appState.mu.Lock()
+			appState.ProcessingStatus.InProgress = false
+			appState.ProcessingStatus.Message = "Fejl ved kopiering til AI-arkiv"
+			appState.ProcessingStatus.Error = err.Error()
+			appState.mu.Unlock()
+			return
+		}
+
+		appState.mu.Lock()
+		appState.ProcessingStatus.Message = "Kopiering til AI-arkiv fuldført"
+		appState.ProcessingStatus.Progress = aiProgress + 10
+		appState.mu.Unlock()
+	}
+
+	if (quickFormatSelected || eraseSelected) && hasUnprocessedRecordings(matches, selectedRecording, importSelected || importToAiSelected) {
+		appState.mu.Lock()
+		appState.ProcessingStatus.InProgress = false
+		appState.ProcessingStatus.Message = "Formatering og sletning afbrudt"
+		appState.ProcessingStatus.Error = "Der er stadig optagelser på de valgte SSD-kort, som ikke er arkiveret. Arkiver alle optagelsessæt først, eller fravælg formatering og sletning."
+		appState.mu.Unlock()
+		return
+	}
+
 	// Quick format task
 	if quickFormatSelected {
 		appState.mu.Lock()
-		appState.ProcessingStatus.Message = "Performing quick format..."
+		appState.ProcessingStatus.Message = "Hurtigformaterer SSD-kort..."
 		appState.ProcessingStatus.Progress = 70
 		appState.mu.Unlock()
 
 		for _, p := range selectedPartitions {
 			appState.mu.Lock()
-			appState.ProcessingStatus.Message = fmt.Sprintf("Quick formatting partition %s...", p.Name)
+			appState.ProcessingStatus.Message = fmt.Sprintf("Hurtigformaterer SSD-kortet %s...", p.Name)
 			appState.mu.Unlock()
 
 			// First unmount
 			if err := p.Unmount(); err != nil {
 				appState.mu.Lock()
-				appState.ProcessingStatus.Message = fmt.Sprintf("Error unmounting partition %s", p.Name)
+				appState.ProcessingStatus.Message = fmt.Sprintf("Kunne ikke afmontere SSD-kortet %s", p.Name)
 				appState.ProcessingStatus.Error = err.Error()
 				appState.mu.Unlock()
 				continue
@@ -857,7 +995,7 @@ func processSelectedDisks() {
 			err := cmd.Run()
 			if err != nil {
 				appState.mu.Lock()
-				appState.ProcessingStatus.Message = fmt.Sprintf("Error formatting partition %s", p.Name)
+				appState.ProcessingStatus.Message = fmt.Sprintf("Fejl ved formatering af SSD-kortet %s", p.Name)
 				appState.ProcessingStatus.Error = err.Error()
 				appState.mu.Unlock()
 			}
@@ -867,19 +1005,19 @@ func processSelectedDisks() {
 	// Secure erase task
 	if eraseSelected {
 		appState.mu.Lock()
-		appState.ProcessingStatus.Message = "Performing secure erase..."
+		appState.ProcessingStatus.Message = "Sletter SSD-kort sikkert..."
 		appState.ProcessingStatus.Progress = 80
 		appState.mu.Unlock()
 
 		for _, p := range selectedPartitions {
 			appState.mu.Lock()
-			appState.ProcessingStatus.Message = fmt.Sprintf("Erasing partition %s...", p.Name)
+			appState.ProcessingStatus.Message = fmt.Sprintf("Sletter SSD-kortet %s...", p.Name)
 			appState.mu.Unlock()
 
 			err := secureErasePartition(p)
 			if err != nil {
 				appState.mu.Lock()
-				appState.ProcessingStatus.Message = fmt.Sprintf("Error erasing partition %s", p.Name)
+				appState.ProcessingStatus.Message = fmt.Sprintf("Fejl ved sikker sletning af SSD-kortet %s", p.Name)
 				appState.ProcessingStatus.Error = err.Error()
 				appState.mu.Unlock()
 			}
@@ -889,7 +1027,7 @@ func processSelectedDisks() {
 	// Eject task
 	if ejectSelected {
 		appState.mu.Lock()
-		appState.ProcessingStatus.Message = "Ejecting drives..."
+		appState.ProcessingStatus.Message = "Skubber SSD-kortene ud..."
 		appState.ProcessingStatus.Progress = 90
 		appState.mu.Unlock()
 
@@ -907,9 +1045,176 @@ func processSelectedDisks() {
 	// Update final status
 	appState.mu.Lock()
 	appState.ProcessingStatus.InProgress = false
-	appState.ProcessingStatus.Message = "Processing completed"
+	appState.ProcessingStatus.Message = "Behandling fuldført"
 	appState.ProcessingStatus.Progress = 100
 	appState.mu.Unlock()
+}
+
+func hasUnprocessedRecordings(matches map[string]MatchingRecording, selectedRecording string, selectedForArchive bool) bool {
+	for recordingID, recording := range matches {
+		if selectedForArchive && recordingID == selectedRecording {
+			continue
+		}
+		if len(recording.Files) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func copyMatchedFilesToAI(files []string, outputPath string) error {
+	if ready, message := validateRecordingPair(files); !ready {
+		return fmt.Errorf("%s", message)
+	}
+	if outputPath == "" {
+		return fmt.Errorf("stien til AI-arkivet er ikke konfigureret")
+	}
+
+	recordingFolder, err := recordingFolderFromFilename(files[0])
+	if err != nil {
+		return err
+	}
+	baseDirectory := filepath.Join(outputPath, recordingFolder)
+	var copiedPaths []string
+	for _, sourcePath := range files {
+		sourceDirectory := filepath.Dir(sourcePath)
+		absoluteSourceDirectory, err := filepath.Abs(sourceDirectory)
+		if err != nil {
+			return rollbackAICopies(copiedPaths, fmt.Errorf("kunne ikke finde stien til kildens SSD: %w", err))
+		}
+		absoluteOutputPath, err := filepath.Abs(outputPath)
+		if err != nil {
+			return rollbackAICopies(copiedPaths, fmt.Errorf("kunne ikke finde stien til AI-arkivet: %w", err))
+		}
+		if strings.EqualFold(filepath.VolumeName(absoluteSourceDirectory), filepath.VolumeName(absoluteOutputPath)) {
+			relativeOutput, err := filepath.Rel(absoluteSourceDirectory, absoluteOutputPath)
+			if err != nil {
+				return rollbackAICopies(copiedPaths, fmt.Errorf("kunne ikke finde stien til AI-arkivet: %w", err))
+			}
+			if relativeOutput == "." || (relativeOutput != ".." && !strings.HasPrefix(relativeOutput, ".."+string(os.PathSeparator))) {
+				return rollbackAICopies(copiedPaths, fmt.Errorf("stien til AI-arkivet %q skal være uden for kildens SSD %q", outputPath, sourceDirectory))
+			}
+		}
+	}
+
+	destinationDirectory, err := nextAvailableVersionDirectory(baseDirectory, files)
+	if err != nil {
+		return fmt.Errorf("kunne ikke vælge en mappe til AI-arkivet: %w", err)
+	}
+	if err := os.MkdirAll(destinationDirectory, 0755); err != nil {
+		return fmt.Errorf("kunne ikke oprette mappen til AI-arkivet %q: %w", destinationDirectory, err)
+	}
+
+	for _, sourcePath := range files {
+		destinationPath := filepath.Join(destinationDirectory, filepath.Base(sourcePath))
+		if err := copyFileWithoutOverwrite(sourcePath, destinationPath); err != nil {
+			return rollbackAICopies(copiedPaths, err)
+		}
+		copiedPaths = append(copiedPaths, destinationPath)
+	}
+
+	return nil
+}
+
+func recordingFolderFromFilename(sourcePath string) (string, error) {
+	recordingID, _, valid := recordingFileParts(sourcePath)
+	if !valid {
+		return "", fmt.Errorf("filnavnet %q indeholder ikke et gyldigt optagelses-ID", filepath.Base(sourcePath))
+	}
+	parts := strings.Split(recordingID, "_")
+	return filepath.Join(parts[0], parts[1]), nil
+}
+
+func nextAvailableVersionDirectory(baseDirectory string, files []string) (string, error) {
+	hasExistingFile := func(directory string) (bool, error) {
+		for _, file := range files {
+			_, err := os.Lstat(filepath.Join(directory, filepath.Base(file)))
+			if err == nil {
+				return true, nil
+			}
+			if !os.IsNotExist(err) {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+
+	exists, err := hasExistingFile(baseDirectory)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
+		return baseDirectory, nil
+	}
+
+	for version := 2; ; version++ {
+		versionDirectory := filepath.Join(baseDirectory, fmt.Sprintf("v%d", version))
+		info, err := os.Lstat(versionDirectory)
+		if os.IsNotExist(err) {
+			return versionDirectory, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(versionDirectory)
+		if err != nil {
+			return "", err
+		}
+		if len(entries) == 0 {
+			return versionDirectory, nil
+		}
+	}
+}
+
+func copyFileWithoutOverwrite(sourcePath, destinationPath string) error {
+	source, err := os.Open(sourcePath)
+	if err != nil {
+		return fmt.Errorf("kunne ikke åbne kildeoptagelsen %q: %w", sourcePath, err)
+	}
+	defer source.Close()
+
+	info, err := source.Stat()
+	if err != nil {
+		return fmt.Errorf("kunne ikke læse oplysninger om kildeoptagelsen %q: %w", sourcePath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("kildeoptagelsen %q er ikke en almindelig fil", sourcePath)
+	}
+
+	destination, err := os.OpenFile(destinationPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return fmt.Errorf("kunne ikke oprette AI-arkivfilen %q: %w", destinationPath, err)
+	}
+
+	if _, err := io.Copy(destination, source); err != nil {
+		closeErr := destination.Close()
+		removeErr := os.Remove(destinationPath)
+		if closeErr != nil || removeErr != nil {
+			return fmt.Errorf("kunne ikke kopiere optagelsen %q: %v (fejl ved lukning: %v; fejl ved oprydning: %v)", sourcePath, err, closeErr, removeErr)
+		}
+		return fmt.Errorf("kunne ikke kopiere optagelsen %q: %w", sourcePath, err)
+	}
+	if err := destination.Close(); err != nil {
+		removeErr := os.Remove(destinationPath)
+		if removeErr != nil {
+			return fmt.Errorf("kunne ikke lukke AI-arkivfilen %q: %v (fejl ved oprydning: %v)", destinationPath, err, removeErr)
+		}
+		return fmt.Errorf("kunne ikke lukke AI-arkivfilen %q: %w", destinationPath, err)
+	}
+
+	return nil
+}
+
+func rollbackAICopies(copiedPaths []string, cause error) error {
+	for _, path := range copiedPaths {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("%w; kunne ikke fjerne den delvist kopierede AI-arkivfil %q: %v", cause, path, err)
+		}
+	}
+	return cause
 }
 
 // waitForResolveInitialization waits for Resolve to be fully initialized
@@ -1003,8 +1308,12 @@ except Exception as e:
 	}
 }
 
-// runPostProcessScript runs the post-processing Python script
-func runPostProcessScript(matches map[string][]string, outputPath string) error {
+// runPostProcessScript runs the post-processing Python script for one recording pair.
+func runPostProcessScript(files []string, outputPath string) error {
+	if ready, message := validateRecordingPair(files); !ready {
+		return fmt.Errorf("%s", message)
+	}
+	leftPath, rightPath := files[0], files[1]
 
 	// Start Resolve using the supervisor
 	supervisor := &ResolveSupervisor{}
@@ -1019,44 +1328,30 @@ func runPostProcessScript(matches map[string][]string, outputPath string) error 
 		return fmt.Errorf("failed to wait for Resolve initialization: %v", err)
 	}
 
-	// Get File paths for left and right from matches
-	var leftPath, rightPath string
-	for _, files := range matches {
-		if len(files) >= 2 {
-			leftPath = files[0]
-			rightPath = files[1]
-		}
-
-		// Run the Python script.
-		cmd := exec.Command("python3", "-u", "post.py", leftPath, rightPath, outputPath)
-
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			return fmt.Errorf("failed to get stdout: %v", err)
-		}
-
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("failed to start script: %v", err)
-		}
-
-		// Read streamed progress
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			line := scanner.Text()
-			log.Printf("[PYTHON] %s", line) // this prints updates LIVE
-		}
-
-		if err := scanner.Err(); err != nil {
-			return fmt.Errorf("error reading output: %v", err)
-		}
-
-		if err := cmd.Wait(); err != nil {
-			return fmt.Errorf("script error: %v", err)
-		}
-
-		return nil
+	cmd := exec.Command("python3", "-u", "post.py", leftPath, rightPath, outputPath)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("failed to get stdout: %v", err)
 	}
-	return fmt.Errorf("no valid matches found for processing")
+
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("failed to start script: %v", err)
+	}
+
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		log.Printf("[PYTHON] %s", scanner.Text())
+	}
+
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("error reading output: %v", err)
+	}
+
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("script error: %v", err)
+	}
+
+	return nil
 }
 
 // secureErasePartition performs a secure erase on a partition
@@ -1085,7 +1380,7 @@ func secureErasePartition(p Partition) error {
 // apiFindMatchesHandler finds matching files for the selected disks
 func apiFindMatchesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		http.Error(w, "Metoden er ikke tilladt.", http.StatusMethodNotAllowed)
 		return
 	}
 
@@ -1096,20 +1391,16 @@ func apiFindMatchesHandler(w http.ResponseWriter, r *http.Request) {
 
 	err := json.NewDecoder(r.Body).Decode(&requestData)
 	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		http.Error(w, "Ugyldigt indhold i forespørgslen.", http.StatusBadRequest)
 		return
 	}
 
 	// Update selected disks
 	appState.mu.Lock()
-	for i := range appState.Disks {
-		appState.Disks[i].Selected = false
-		for _, selectedDisk := range requestData.SelectedDisks {
-			if appState.Disks[i].Identifier == selectedDisk {
-				appState.Disks[i].Selected = true
-				break
-			}
-		}
+	if err := setSelectedDisks(requestData.SelectedDisks); err != nil {
+		appState.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	// Find matches for selected disks

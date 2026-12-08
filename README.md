@@ -38,7 +38,8 @@ go build uniklinik_post.go
 4. Open your web browser and navigate to `http://localhost:8080`
 
 
-5. To set up the application to run at startup, follow the instructions for launchd on macOS:
+5. To set up the application to run at startup, customize `start_with_nas.sh` with the Synology server, share, and SMB username. Configure non-interactive SMB credentials for `uniklinik_system` in `/Users/uniklinik_system/Library/Preferences/nsmb.conf` (keep the credentials file private), then install the script and `uniklinik_post.plist` under the paths specified in the plist.
+6. Set `output_path` and `ai_output_path` in `config.yaml` to directories under the mount point in `start_with_nas.sh`. The script retries the SMB mount for up to two minutes and does not start the app unless it sees that share mounted at the configured path.
 
 
 ## Configuration
@@ -48,6 +49,10 @@ Edit the `config.yaml` file to configure your settings:
 ```yaml
 # Path to save processed projects
 output_path: "/m/n/t"
+
+# Separate path for original files in the AI archive.
+# If left empty, files are copied to an AI subfolder inside output_path.
+ai_output_path: ""
 
 # Names of known drives to look for (optional)
 known_drive_names:
@@ -69,17 +74,19 @@ server:
 1. Start the application and open the web interface in your browser
 2. Insert SSDs containing recordings from your cameras
 3. The application will automatically detect the SSDs and display them in the interface
-4. Select the SSDs you want to process
-5. Choose the tasks you want to perform (Import to DaVinci Resolve, Secure Erase)
-6. Click "Start Processing" to begin
-7. Monitor the progress in the web interface
+4. Insert exactly two SSDs and click "Scan SSD-kort og find optagelsespar". The application scans both cards and displays matching filename pairs.
+5. Review the matching filename-based pairs and choose the intended pair before archiving.
+6. Select the processing tasks. The student archive runs the DaVinci Resolve script; the AI archive copies the original BRAW files to `ai_output_path` (or an `AI` subfolder inside `output_path` when left empty). Existing exports are kept; a new `v2`, `v3`, etc. folder is used when a filename already exists.
+7. Formatting and secure erase are blocked while unarchived BRAW files remain on the selected SSDs.
+8. Click "Start Processing" to begin.
+9. Monitor the progress in the web interface.
 
 ## Workflow
 
 1. Record footage on two Blackmagic cameras
 2. Insert both SSDs into the Mac Studio
-3. Use the web interface to select the SSDs and tasks
-4. The application finds matching recordings and processes them
+3. Insert both SSDs and use the single scan button in the web interface
+4. The application automatically finds matching recordings; select the intended pair and tasks
 5. The Python script imports the recordings into DaVinci Resolve
 6. The processed project is saved to the configured output path
 7. Optionally, the SSDs can be securely erased
